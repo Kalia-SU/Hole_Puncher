@@ -1,8 +1,0 @@
-.codex_tools/
-**/build/
-**/mx.scratch
-
-# Local editor and operating-system files
-.DS_Store
-Thumbs.db
-

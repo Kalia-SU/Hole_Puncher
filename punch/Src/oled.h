@@ -10,10 +10,10 @@
 #include <stdint.h>
 
 typedef enum {
-    OLED_ACTIVITY_WAIT_CLEAR = 0,
-    OLED_ACTIVITY_SEARCHING,
+    OLED_ACTIVITY_SEARCHING = 0,
     OLED_ACTIVITY_DRILLING,
-    OLED_ACTIVITY_RAISING
+    OLED_ACTIVITY_RAISING,
+    OLED_ACTIVITY_STARTING
 } oled_activity_t;
 
 typedef struct {
@@ -26,13 +26,22 @@ typedef struct {
 
 void oled_init(const oled_config_t *config);
 void oled_show_main_menu(void);
+
+/* 修改：增加下压次数参数 */
 void oled_show_settings(uint32_t punch_time_ms, uint32_t raise_time_ms,
-                        uint32_t hole_count, bool sensor_mode,
-                        uint32_t selection);
+                        uint32_t max_hole_count, uint32_t punch_count,
+                        bool sensor_mode, uint32_t selection);
+
 void oled_show_running(uint32_t holes_punched, uint32_t hole_count,
-                       oled_activity_t activity, bool sensor_active,
+                       oled_activity_t activity, bool sensor_mode, bool sensor_active,
                        bool down_limit_active, bool up_limit_active);
 void oled_show_complete(uint32_t hole_count);
 
-#endif
+/* 新增：自检状态显示 */
+void oled_show_self_test(uint32_t max_hole_count, uint32_t detected_holes,
+                         const char *status);
 
+/* 新增：自检错误显示 */
+void oled_show_self_test_error(uint32_t max_hole_count, uint32_t detected_holes);
+
+#endif

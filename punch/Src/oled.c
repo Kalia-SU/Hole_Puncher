@@ -26,6 +26,12 @@
 #define COLOR_WARNING          0xF800U
 #define COLOR_SUCCESS          0x07E0U
 
+#if defined(__GNUC__)
+#define OLED_UNUSED __attribute__((unused))
+#else
+#define OLED_UNUSED
+#endif
+
 extern volatile uint32_t g_millis;
 
 static oled_config_t g_lcd_config;
@@ -332,6 +338,8 @@ static const uint8_t *lcd_glyph(char character)
     static const uint8_t minus[7] = {0U,0U,0U,31U,0U,0U,0U};
     static const uint8_t slash[7] = {1U,2U,4U,8U,16U,0U,0U};
     static const uint8_t colon[7] = {0U,4U,0U,0U,4U,0U,0U};
+    static const uint8_t dot[7] = {0U,0U,0U,0U,0U,12U,12U};
+    static const uint8_t star[7] = {0U,21U,14U,31U,14U,21U,0U};
     static const uint8_t greater[7] = {16U,8U,4U,2U,4U,8U,16U};
 
     if ((character >= '0') && (character <= '9')) {
@@ -346,6 +354,8 @@ static const uint8_t *lcd_glyph(char character)
     case '-': return minus;
     case '/': return slash;
     case ':': return colon;
+    case '.': return dot;
+    case '*': return star;
     case '>': return greater;
     default: return blank;
     }
@@ -465,6 +475,19 @@ static uint16_t lcd_draw_u32(uint16_t x, uint16_t y, uint32_t value,
     return x;
 }
 
+static uint16_t lcd_draw_seconds(uint16_t x, uint16_t y,
+                                 uint32_t milliseconds, uint16_t color)
+{
+    const char fraction = ((milliseconds % 1000U) >= 500U) ? '5' : '0';
+
+    x = lcd_draw_u32(x, y, milliseconds / 1000U, 2U, color);
+    x = lcd_draw_ascii_text(x, y, ".", color);
+    lcd_draw_char(x, y, fraction, color);
+    return (uint16_t)(x + 6U);
+}
+
+
+// show the words of the pages
 static const uint16_t text_level_one_menu[] =
     {0x4E00U,0x7EA7U,0x83DCU,0x5355U};
 static const uint16_t text_run[] = {0x8FD0U,0x884CU};
@@ -476,7 +499,7 @@ static const uint16_t text_down_time[] =
     {0x4E0BU,0x538BU,0x65F6U,0x95F4U};
 static const uint16_t text_up_time[] =
     {0x4E0AU,0x5347U,0x65F6U,0x95F4U};
-static const uint16_t text_holes[] = {0x5B54U,0x6570U};
+static const uint16_t text_holes[] OLED_UNUSED = {0x6700U,0x5927U,0x5B54U,0x6570U};
 static const uint16_t text_valve_method[] =
     {0x6C14U,0x9600U,0x65B9U,0x5F0FU};
 static const uint16_t text_timed_control[] =
@@ -485,15 +508,23 @@ static const uint16_t text_sensor_control[] =
     {0x4F20U,0x611FU,0x5668U,0x63A7U,0x5236U};
 static const uint16_t text_seconds[] = {0x79D2U};
 static const uint16_t text_running[] = {0x6253U,0x5B54U,0x8FD0U,0x884CU};
-static const uint16_t text_number[] = {0x7B2CU};
-static const uint16_t text_wait_clear[] = {0x7B49U,0x5F85U,0x79BBU,0x5F00U};
+static const uint16_t text_number[] OLED_UNUSED = {0x7B2CU};
 static const uint16_t text_search_hole[] =
     {0x5BFBU,0x627EU,0x5B9AU,0x4F4DU,0x5B54U};
 static const uint16_t text_drilling[] = {0x6C14U,0x9600U,0x4E0BU,0x538BU};
 static const uint16_t text_raising[] = {0x6C14U,0x9600U,0x4E0AU,0x5347U};
+// static const uint16_t text_wait_clear[] = {0x7B49U, 0x5F85U, 0x79BBU, 0x5F00U}; //等待离开
 static const uint16_t text_complete[] = {0x6253U,0x5B54U,0x5B8CU,0x6210U};
-static const uint16_t text_direction_reverse[] =
+static const uint16_t text_direction_reverse[] OLED_UNUSED =
     {0x65B9U,0x5411U,0x53CDU,0x8F6CU};
+
+/* 新增：自检和错误相关文字 */
+static const uint16_t text_self_test[] OLED_UNUSED = {0x81EAU, 0x6D4BU, 0x6D4BU};   // 自检
+static const uint16_t text_detected[] OLED_UNUSED = {0x68C0U, 0x6D4BU, 0x5230U};   // 检测到
+static const uint16_t text_error[] OLED_UNUSED = {0x9519U, 0x8BEFU};               // 错误
+static const uint16_t text_mismatch[] OLED_UNUSED = {0x4E0DU, 0x5339U, 0x914DU};   // 不匹配
+static const uint16_t text_max_holes[] OLED_UNUSED = {0x6700U, 0x5927U, 0x5B54U, 0x6570U}; // 最大孔数
+static const uint16_t text_punch_count[] OLED_UNUSED = {0x4E0BU, 0x538BU, 0x6B21U, 0x6570U}; // 下压次数
 
 static void lcd_send_init_sequence(void)
 {
@@ -580,86 +611,100 @@ void oled_show_main_menu(void)
     (void)lcd_draw_key_action(48U, "KEYC", text_return, 2U);
 }
 
+/* 修改：增加下压次数参数，显示4个设置项：下压时间、上升时间、最大孔数、下压次数 */
 void oled_show_settings(uint32_t punch_time_ms, uint32_t raise_time_ms,
-                        uint32_t hole_count, bool sensor_mode,
-                        uint32_t selection)
+                        uint32_t max_hole_count, uint32_t punch_count,
+                        bool sensor_mode, uint32_t selection)
 {
     uint16_t color;
     uint16_t x;
 
     lcd_fill(0U, 0U, LCD_WIDTH, LCD_HEIGHT, COLOR_BACKGROUND);
 
-    if (selection < 3U) {
+    if (selection < 4U) {
         (void)lcd_draw_cjk_text(2U, 0U, text_parameter_settings, 4U,
                                  COLOR_SUCCESS);
 
+        /* 第0项：下压时间 */
         color = (selection == 0U) ? COLOR_SELECTED : COLOR_TEXT;
         x = lcd_draw_setting_prefix(16U, selection == 0U);
         x = lcd_draw_cjk_text(x, 16U, text_down_time, 4U, color);
         x = lcd_draw_ascii_text(x, 16U, ":", color);
-        x = lcd_draw_u32(x, 16U, punch_time_ms / 1000U, 2U, color);
+        x = lcd_draw_seconds(x, 16U, punch_time_ms, color);
         (void)lcd_draw_cjk_text(x, 16U, text_seconds, 1U, color);
 
+        /* 第1项：上升时间 */
         color = (selection == 1U) ? COLOR_SELECTED : COLOR_TEXT;
         x = lcd_draw_setting_prefix(32U, selection == 1U);
         x = lcd_draw_cjk_text(x, 32U, text_up_time, 4U, color);
         x = lcd_draw_ascii_text(x, 32U, ":", color);
-        x = lcd_draw_u32(x, 32U, raise_time_ms / 1000U, 2U, color);
+        x = lcd_draw_seconds(x, 32U, raise_time_ms, color);
         (void)lcd_draw_cjk_text(x, 32U, text_seconds, 1U, color);
 
+        /* 第2项：最大孔数。字库没有“最大”，这里用 ASCII 保证显示完整。 */
         color = (selection == 2U) ? COLOR_SELECTED : COLOR_TEXT;
         x = lcd_draw_setting_prefix(48U, selection == 2U);
-        x = lcd_draw_cjk_text(x, 48U, text_holes, 2U, color);
-        x = lcd_draw_ascii_text(x, 48U, ":", color);
-        (void)lcd_draw_u32(x, 48U, hole_count, 3U, color);
+        x = lcd_draw_ascii_text(x, 48U, "MAX:", color);
+        (void)lcd_draw_u32(x, 48U, max_hole_count, 3U, color);
+
+        /* 第3项：下压次数。字库没有“次”，这里用 ASCII 保证显示完整。 */
+        color = (selection == 3U) ? COLOR_SELECTED : COLOR_TEXT;
+        x = lcd_draw_setting_prefix(64U, selection == 3U);
+        x = lcd_draw_ascii_text(x, 64U, "PUNCH:", color);
+        (void)lcd_draw_u32(x, 64U, punch_count, 3U, color);
     } else {
+        /* 气阀控制模式选择：4=定时控制，5=传感器控制 */
         (void)lcd_draw_cjk_text(2U, 0U, text_valve_method, 4U,
                                  COLOR_SUCCESS);
 
+        /* 传感器控制（第5项） */
+        color = (selection == 5U) ? COLOR_SELECTED : COLOR_TEXT;
+        x = lcd_draw_setting_prefix(16U, selection == 5U);
+        x = lcd_draw_cjk_text(x, 16U, text_sensor_control, 5U, color);
+
+        /* 定时控制（第4项） */
         color = (selection == 4U) ? COLOR_SELECTED : COLOR_TEXT;
-        x = lcd_draw_setting_prefix(16U, selection == 4U);
-        (void)lcd_draw_cjk_text(x, 16U, text_sensor_control, 5U, color);
-        lcd_draw_char(92U, 16U, sensor_mode ? '*' : ' ', COLOR_SUCCESS);
+        x = lcd_draw_setting_prefix(32U, selection == 4U);
+        x = lcd_draw_cjk_text(x, 32U, text_timed_control, 4U, color);
 
-        color = (selection == 3U) ? COLOR_SELECTED : COLOR_TEXT;
-        x = lcd_draw_setting_prefix(32U, selection == 3U);
-        (void)lcd_draw_cjk_text(x, 32U, text_timed_control, 4U, color);
-        lcd_draw_char(108U, 32U, sensor_mode ? ' ' : '*', COLOR_SUCCESS);
+        (void)lcd_draw_key_action(64U, "KEYC", text_return, 2U);
     }
-
-    (void)lcd_draw_key_action(64U, "KEYC", text_return, 2U);
 }
 
 void oled_show_running(uint32_t holes_punched, uint32_t hole_count,
-                       oled_activity_t activity, bool sensor_active,
+                      oled_activity_t activity, bool sensor_mode,
+                      bool sensor_active,
                        bool down_limit_active, bool up_limit_active)
 {
     uint32_t displayed_hole;
     uint16_t x;
 
-    if (activity == OLED_ACTIVITY_WAIT_CLEAR) {
-        displayed_hole = holes_punched;
-    } else if (holes_punched < hole_count) {
-        displayed_hole = holes_punched + 1U;
+    if (activity == OLED_ACTIVITY_SEARCHING) {
+        /* 寻找孔：显示下一个孔 */
+        displayed_hole = (holes_punched < hole_count) ?
+                        holes_punched + 1U : hole_count;
+    } else if (holes_punched == 0U) {
+        /* 第一次下压：显示第一个孔 */
+        displayed_hole = 1U;
     } else {
-        displayed_hole = hole_count;
+        /* 下压页面：显示当前孔 */
+        displayed_hole = (holes_punched <= hole_count) ?
+                        holes_punched : hole_count;
     }
 
     lcd_fill(0U, 0U, LCD_WIDTH, LCD_HEIGHT, COLOR_BACKGROUND);
     (void)lcd_draw_cjk_text(2U, 0U, text_running, 4U, COLOR_SUCCESS);
-    x = lcd_draw_cjk_text(2U, 16U, text_number, 1U, COLOR_TEXT);
+    x = lcd_draw_ascii_text(2U, 16U, "HOLE:", COLOR_TEXT);
     x = lcd_draw_u32(x, 16U, displayed_hole, 3U, COLOR_TEXT);
     x = lcd_draw_ascii_text(x, 16U, "/", COLOR_TEXT);
-    x = lcd_draw_u32(x, 16U, hole_count, 3U, COLOR_TEXT);
-    (void)lcd_draw_cjk_text(x, 16U, text_holes, 1U, COLOR_TEXT);
+    (void)lcd_draw_u32(x, 16U, hole_count, 3U, COLOR_TEXT);
 
-    if (activity == OLED_ACTIVITY_WAIT_CLEAR) {
-        (void)lcd_draw_cjk_text(2U, 32U, text_wait_clear, 4U,
-                                 COLOR_SELECTED);
-    } else if (activity == OLED_ACTIVITY_DRILLING) {
+    if (activity == OLED_ACTIVITY_DRILLING) {
         (void)lcd_draw_cjk_text(2U, 32U, text_drilling, 4U, COLOR_WARNING);
     } else if (activity == OLED_ACTIVITY_RAISING) {
         (void)lcd_draw_cjk_text(2U, 32U, text_raising, 4U, COLOR_SELECTED);
+    } else if (activity == OLED_ACTIVITY_STARTING) {
+        (void)lcd_draw_ascii_text(2U, 32U, "START", COLOR_SUCCESS);
     } else {
         (void)lcd_draw_cjk_text(2U, 32U, text_search_hole, 5U,
                                  COLOR_SELECTED);
@@ -672,6 +717,8 @@ void oled_show_running(uint32_t holes_punched, uint32_t hole_count,
     lcd_draw_char(x, 64U, down_limit_active ? '1' : '0', COLOR_TEXT);
     x = lcd_draw_ascii_text((uint16_t)(x + 12U), 64U, "U:", COLOR_TEXT);
     lcd_draw_char(x, 64U, up_limit_active ? '1' : '0', COLOR_TEXT);
+    x = lcd_draw_ascii_text(74U, 64U, "M:", COLOR_TEXT);
+    lcd_draw_char(x, 64U, sensor_mode ? 'S' : 'T', COLOR_TEXT);
 }
 
 void oled_show_complete(uint32_t hole_count)
@@ -680,10 +727,46 @@ void oled_show_complete(uint32_t hole_count)
 
     lcd_fill(0U, 0U, LCD_WIDTH, LCD_HEIGHT, COLOR_BACKGROUND);
     (void)lcd_draw_cjk_text(2U, 0U, text_complete, 4U, COLOR_SUCCESS);
-    x = lcd_draw_cjk_text(2U, 16U, text_holes, 2U, COLOR_TEXT);
-    x = lcd_draw_ascii_text(x, 16U, ":", COLOR_TEXT);
+    x = lcd_draw_ascii_text(2U, 16U, "MAX:", COLOR_TEXT);
     (void)lcd_draw_u32(x, 16U, hole_count, 3U, COLOR_TEXT);
-    (void)lcd_draw_cjk_text(2U, 32U, text_direction_reverse, 4U,
+    (void)lcd_draw_cjk_text(2U, 32U, text_return, 2U,
                              COLOR_SELECTED);
     (void)lcd_draw_key_action(48U, "KEYC", text_return, 2U);
+}
+
+/* 新增：自检状态显示 */
+void oled_show_self_test(uint32_t max_hole_count, uint32_t detected_holes,
+                         const char *status)
+{
+    uint16_t x;
+
+    lcd_fill(0U, 0U, LCD_WIDTH, LCD_HEIGHT, COLOR_BACKGROUND);
+    (void)lcd_draw_ascii_text(2U, 0U, "SELF TEST", COLOR_WARNING);
+    (void)lcd_draw_ascii_text(2U, 16U, status, COLOR_TEXT);
+
+    x = lcd_draw_ascii_text(2U, 32U, "MAX:", COLOR_TEXT);
+    (void)lcd_draw_u32(x, 32U, max_hole_count, 3U, COLOR_TEXT);
+
+    x = lcd_draw_ascii_text(2U, 48U, "GET:", COLOR_TEXT);
+    (void)lcd_draw_u32(x, 48U, detected_holes, 3U, COLOR_TEXT);
+
+    (void)lcd_draw_key_action(64U, "KEYC", text_return, 2U);
+}
+
+/* 新增：自检错误显示 */
+void oled_show_self_test_error(uint32_t max_hole_count, uint32_t detected_holes)
+{
+    uint16_t x;
+
+    lcd_fill(0U, 0U, LCD_WIDTH, LCD_HEIGHT, COLOR_BACKGROUND);
+    (void)lcd_draw_ascii_text(2U, 0U, "SELF TEST", COLOR_WARNING);
+    (void)lcd_draw_ascii_text(2U, 16U, "COUNT ERR", COLOR_WARNING);
+    (void)lcd_draw_ascii_text(2U, 32U, "NOT MATCH", COLOR_WARNING);
+
+    x = lcd_draw_ascii_text(2U, 48U, "MAX:", COLOR_TEXT);
+    x = lcd_draw_u32(x, 48U, max_hole_count, 3U, COLOR_TEXT);
+    x = lcd_draw_ascii_text((uint16_t)(x + 12U), 48U, "GET:", COLOR_TEXT);
+    (void)lcd_draw_u32(x, 48U, detected_holes, 3U, COLOR_TEXT);
+
+    (void)lcd_draw_key_action(64U, "KEYC", text_return, 2U);
 }
